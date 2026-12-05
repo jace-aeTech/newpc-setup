@@ -14,10 +14,37 @@ $RemoveApps = @(
 )
 $RemoveAppx = @("*DellOptimizer*", "*SupportAssist*", "*LenovoNow*", "*McAfee*")   # Store-style (UWP) versions
 
+# ---------- aeTechnology banner + confirmation ----------
+function Show-Banner {
+    $art = @'
+             _____         _                 _
+  __ _  ___ |_   _|__  ___| |__  _ __   ___ | | ___   __ _ _   _
+ / _` |/ _ \  | |/ _ \/ __| '_ \| '_ \ / _ \| |/ _ \ / _` | | | |
+| (_| |  __/  | |  __/ (__| | | | | | | (_) | | (_) | (_| | |_| |
+ \__,_|\___|  |_|\___|\___|_| |_|_| |_|\___/|_|\___/ \__, |\__, |
+                                                     |___/ |___/
+'@
+    $split = 12
+    Write-Host ""
+    foreach ($line in ($art -split "`r?`n")) {
+        $l = $line.PadRight($split)
+        Write-Host $l.Substring(0, $split) -NoNewline -ForegroundColor Cyan   # "ae"
+        Write-Host $l.Substring($split) -ForegroundColor Gray                 # "Technology"
+    }
+    Write-Host "                        .....built on trust." -ForegroundColor Cyan
+    Write-Host ""
+}
+Show-Banner
+if ($env:AETECH_CONFIRMED -ne '1') {
+    Write-Host "This will run Windows tweaks, remove bloatware, and install updates on this PC." -ForegroundColor Yellow
+    $answer = Read-Host "Run aeTech New PC Setup? (Y/N)"
+    if ($answer -notmatch '^[Yy]') { Write-Host "Cancelled."; return }
+}
+
 # ---------- Elevate if needed ----------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"irm '$Repo/new-pc-setup.ps1' | iex`""
+    Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:AETECH_CONFIRMED='1'; irm '$Repo/new-pc-setup.ps1' | iex`""
     return
 }
 
@@ -28,8 +55,12 @@ function Set-Reg($Path, $Name, $Value, $Type = "DWord") {
 }
 
 # ---------- 1. Chris Titus tweaks (from preconfigscript.json) ----------
-Step "Chris Titus WinUtil tweaks"
-& ([ScriptBlock]::Create((irm "https://christitus.com/win"))) -Config "$Repo/preconfigscript.json"
+Step "Windows tweaks"
+$winutil = irm "https://christitus.com/win"
+# Hide WinUtil's own ASCII banner. If WinUtil ever changes the banner so this no longer matches,
+# nothing is removed and the script simply runs with the banner showing.
+$winutil = [regex]::Replace($winutil, '(?s)Write-Host @"\s*\r?\n\s*C{5,}T{5,}.*?\r?\n"@', '', 1)
+& ([ScriptBlock]::Create($winutil)) -Config "$Repo/preconfigscript.json"
 
 # ---------- 1b. Bloat removal ----------
 Step "Bloat removal"
