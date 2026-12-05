@@ -5,6 +5,9 @@
 # ---------- Settings ----------
 $Repo       = "https://raw.githubusercontent.com/jace-aeTech/newpc-setup/main"
 $UpdateApps = $true    # run winget upgrade --all + ask the Store to update its apps
+$EdgeGoogleDefault = $true   # Edge: Google as the default search engine (users can still change it)
+$BookmarkBar       = $true   # Chrome + Edge: show the bookmarks/favorites bar
+$LockBookmarkBar   = $false  # $true = bar is forced on and users can't hide it; $false = it's a default they can change
 
 # Bloat to remove. Wildcards (*) are allowed. Lenovo Vantage and Dell Command Update are NOT matched on purpose.
 $RemoveApps = @(
@@ -116,7 +119,57 @@ try {
     w32tm /resync /force | Out-Null
 } catch { Write-Warning "Automatic time zone failed: $($_.Exception.Message)" }
 
-# ---------- 4. Updates ----------
+# ---------- 4. Edge: Google default search (not locked) ----------
+if ($EdgeGoogleDefault) {
+    Step "Edge default search engine: Google"
+    try {
+        $edge    = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+        $edgeRec = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\Recommended"   # "recommended" = default that users can change
+        # Clear the locked (mandatory) versions in case they were set earlier
+        foreach ($n in "ManagedSearchEngines","DefaultSearchProviderEnabled","DefaultSearchProviderName","DefaultSearchProviderSearchURL","DefaultSearchProviderSuggestURL") {
+            Remove-ItemProperty -Path $edge -Name $n -ErrorAction SilentlyContinue
+        }
+        Set-Reg $edgeRec "DefaultSearchProviderEnabled"    1
+        Set-Reg $edgeRec "DefaultSearchProviderName"       "Google" "String"
+        Set-Reg $edgeRec "DefaultSearchProviderSearchURL"  "https://www.google.com/search?q={searchTerms}" "String"
+        Set-Reg $edgeRec "DefaultSearchProviderSuggestURL" "https://www.google.com/complete/search?output=chrome&q={searchTerms}" "String"
+    } catch { Write-Warning "Edge search engine failed: $($_.Exception.Message)" }
+}
+
+# ---------- 4a. Bookmarks bar: Chrome + Edge ----------
+if ($BookmarkBar) {
+    Step "Bookmarks bar on (Chrome + Edge)"
+    try {
+        $suffix = if ($LockBookmarkBar) { "" } else { "\Recommended" }
+        Set-Reg ("HKLM:\SOFTWARE\Policies\Google\Chrome" + $suffix)   "BookmarkBarEnabled"  1
+        Set-Reg ("HKLM:\SOFTWARE\Policies\Microsoft\Edge" + $suffix)  "FavoritesBarEnabled" 1
+    } catch { Write-Warning "Bookmarks bar failed: $($_.Exception.Message)" }
+}
+
+# ---------- 4b. Sleep: never while plugged in (battery unchanged) ----------
+Step "Sleep: never while plugged in"
+powercfg /change standby-timeout-ac 0
+
+# ---------- 5. Review ----------
+Step "Review"
+Write-Host "Time zone is now: $((Get-TimeZone).Id)  - confirm it looks right" -ForegroundColor Yellow
+try {
+    Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location, User |
+        Out-GridView -Title "Startup apps - $env:COMPUTERNAME"
+    $keys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    Get-ItemProperty $keys -ErrorAction SilentlyContinue |
+        Where-Object DisplayName | Select-Object DisplayName, DisplayVersion, Publisher |
+        Sort-Object DisplayName | Out-GridView -Title "Installed apps - $env:COMPUTERNAME"
+} catch { Write-Warning "Could not open review windows: $($_.Exception.Message)" }
+
+# PC name for the label printer
+Write-Host "`nPC name: $env:COMPUTERNAME" -ForegroundColor Yellow
+
+# ---------- 6. Updates (last, with confirmation) ----------
+Write-Host ""
+$runUpdates = Read-Host "Run all updates now (Windows, Store/apps, Dell Command Update, Lenovo Vantage)? (Y/N)"
+if ($runUpdates -match '^[Yy]') {
 Step "Windows Update (including other Microsoft products and optional/driver updates)"
 try {
     Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force | Out-Null
@@ -152,21 +205,10 @@ if ($vantage) {
     Step "Lenovo Vantage (opening - click Check for updates)"
     Start-Process "shell:AppsFolder\$($vantage.AppID)"
 }
+} else {
+    Write-Host "Skipping updates." -ForegroundColor Yellow
+}
 
-# ---------- 5. Review ----------
-Step "Review"
-Write-Host "Time zone is now: $((Get-TimeZone).Id)  - confirm it looks right" -ForegroundColor Yellow
-try {
-    Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location, User |
-        Out-GridView -Title "Startup apps - $env:COMPUTERNAME"
-    $keys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
-            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
-    Get-ItemProperty $keys -ErrorAction SilentlyContinue |
-        Where-Object DisplayName | Select-Object DisplayName, DisplayVersion, Publisher |
-        Sort-Object DisplayName | Out-GridView -Title "Installed apps - $env:COMPUTERNAME"
-} catch { Write-Warning "Could not open review windows: $($_.Exception.Message)" }
-
-# PC name for the label printer
 Write-Host "`nPC name: $env:COMPUTERNAME" -ForegroundColor Yellow
 
 $r = Read-Host "Restart now? (y/N)"
