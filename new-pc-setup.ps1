@@ -47,7 +47,13 @@ if ($env:AETECH_CONFIRMED -ne '1') {
 # ---------- Elevate if needed ----------
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:AETECH_CONFIRMED='1'; irm '$Repo/new-pc-setup.ps1' | iex`""
+    if ($PSCommandPath) {
+        # Running from a file (for example a USB drive): relaunch that same file
+        Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:AETECH_CONFIRMED='1'; & '$PSCommandPath'`""
+    } else {
+        # Running from the one-line irm command: download the script again in the admin window
+        Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:AETECH_CONFIRMED='1'; irm '$Repo/new-pc-setup.ps1' | iex`""
+    }
     return
 }
 
@@ -59,11 +65,29 @@ function Set-Reg($Path, $Name, $Value, $Type = "DWord") {
 
 # ---------- 1. Chris Titus tweaks (from preconfigscript.json) ----------
 Step "Windows tweaks"
-$winutil = irm "https://christitus.com/win"
+# If this script is run from a folder or USB drive, files next to it are used when present:
+#   preconfigscript.json  -> used instead of the GitHub copy
+#   winutil.ps1           -> used instead of downloading WinUtil (optional; it won't auto-update)
+$localJson    = if ($PSScriptRoot) { Join-Path $PSScriptRoot "preconfigscript.json" }
+$localWinutil = if ($PSScriptRoot) { Join-Path $PSScriptRoot "winutil.ps1" }
+
+if ($localWinutil -and (Test-Path $localWinutil)) {
+    Write-Host "Using local winutil.ps1" -ForegroundColor Yellow
+    $winutil = (Get-Content $localWinutil -Raw -Encoding UTF8).TrimStart([char]0xFEFF)
+} else {
+    $winutil = irm "https://christitus.com/win"
+}
 # Hide WinUtil's own ASCII banner. If WinUtil ever changes the banner so this no longer matches,
 # nothing is removed and the script simply runs with the banner showing.
 $winutil = [regex]::Replace($winutil, '(?s)Write-Host @"\s*\r?\n\s*C{5,}T{5,}.*?\r?\n"@', '', 1)
-& ([ScriptBlock]::Create($winutil)) -Config "$Repo/preconfigscript.json"
+
+if ($localJson -and (Test-Path $localJson)) {
+    Write-Host "Using local preconfigscript.json" -ForegroundColor Yellow
+    $configSource = $localJson
+} else {
+    $configSource = "$Repo/preconfigscript.json"
+}
+& ([ScriptBlock]::Create($winutil)) -Config $configSource
 
 # ---------- 1b. Bloat removal ----------
 Step "Bloat removal"
