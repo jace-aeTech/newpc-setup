@@ -10,7 +10,7 @@ Setup script for new Windows PCs. It applies a set of Windows tweaks, removes bl
 | `preconfigscript.json` | The list of Windows tweaks the script applies |
 | `Run-Setup.bat` | Double-click launcher for running the script from a USB drive or a folder |
 
-## Option 1: Run from PowerShell (needs internet)
+## Option 1: Run from PowerShell
 
 Open PowerShell on the new PC and run:
 
